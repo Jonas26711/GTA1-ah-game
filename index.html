@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+ <!DOCTYPE html>
 <html lang="de">
 <head>
     <meta charset="UTF-8">
@@ -14,17 +14,18 @@
         }
         canvas {
             display: block;
-            background: #2b2b2b;
+            background: #333333;
         }
         #ui {
             position: absolute;
             top: 10px;
             left: 10px;
-            background: rgba(0, 0, 0, 0.75);
+            background: rgba(0, 0, 0, 0.8);
             padding: 15px;
             border: 2px solid #ffcc00;
             border-radius: 5px;
-            max-width: 320px;
+            max-width: 310px;
+            z-index: 10;
         }
         h2 { margin: 0 0 10px 0; color: #ffcc00; font-size: 18px; }
         p { margin: 5px 0; font-size: 13px; }
@@ -42,12 +43,22 @@
             top: 10px;
             right: 20px;
             text-align: right;
-            font-size: 22px;
+            font-size: 24px;
             font-weight: bold;
             text-shadow: 2px 2px 0 #000;
+            z-index: 10;
         }
         .money { color: #33ff33; }
         .wanted { color: #ff3333; }
+        #minimap {
+            position: absolute;
+            bottom: 15px;
+            right: 15px;
+            border: 3px solid #ffcc00;
+            background: rgba(20, 20, 20, 0.9);
+            box-shadow: 0 0 15px rgba(0,0,0,0.8);
+            z-index: 10;
+        }
     </style>
 </head>
 <body>
@@ -68,14 +79,18 @@
 
 <div id="hud">
     <div class="money" id="money-display">$0000500</div>
-    <div class="wanted" id="wanted-display">★☆☆☆☆</div>
+    <div class="wanted" id="wanted-display">☆☆☆☆☆</div>
 </div>
 
+<canvas id="minimap" width="180" height="180"></canvas>
 <canvas id="gameCanvas"></canvas>
 
 <script>
 const canvas = document.getElementById('gameCanvas');
 const ctx = canvas.getContext('2d');
+const miniCanvas = document.getElementById('minimap');
+const miniCtx = miniCanvas.getContext('2d');
+
 canvas.width = window.innerWidth;
 canvas.height = window.innerHeight;
 
@@ -84,42 +99,78 @@ const keys = {};
 let money = 500;
 let wantedLevel = 0;
 
+// Stadt-Zonen (Grünflächen, Hafenwasser, Betonplätze)
+const zones = [
+    { x: 0, y: 0, w: 2400, h: 2400, color: '#2e2e2e' }, // Asphalt-Basis
+    { x: 620, y: 620, w: 460, h: 460, color: '#2d5a27' }, // Stadtpark
+    { x: 2050, y: 0, w: 350, h: 2400, color: '#1b4f72' }, // Hafen / Meer rechts
+    { x: 1980, y: 0, w: 70, h: 2400, color: '#7f8c8d' }   // Kaimauer
+];
+
+// Straßen-Koordinaten (für Markierungen & Kreuzungen)
+const roadsX =;
+const roadsY =;
+
+// Häuserblocks (mit Kollision)
+const buildings = [
+    // Nord-West Viertel
+    { x: 220, y: 220, w: 280, h: 280, color: '#6e473b' },
+    // Nord-Mitte Viertel
+    { x: 670, y: 220, w: 430, h: 280, color: '#4a5568' },
+    // Nord-Ost Viertel
+    { x: 1270, y: 220, w: 430, h: 280, color: '#744210' },
+    // Mitte-West
+    { x: 220, y: 670, w: 280, h: 430, color: '#555555' },
+    // Mitte-Ost (Hochhäuser)
+    { x: 1270, y: 670, w: 200, h: 430, color: '#2c5282' },
+    { x: 1500, y: 670, w: 200, h: 430, color: '#4a5568' },
+    // Süd-West
+    { x: 220, y: 1270, w: 280, h: 430, color: '#5f370e' },
+    // Süd-Mitte
+    { x: 670, y: 1270, w: 430, h: 430, color: '#4d4d4d' },
+    // Süd-Ost
+    { x: 1270, y: 1270, w: 430, h: 430, color: '#633974' },
+    // Ganz im Süden
+    { x: 220, y: 1870, w: 880, h: 280, color: '#3b4b59' },
+    { x: 1270, y: 1870, w: 430, h: 280, color: '#5c4033' }
+];
 const player = {
-    x: 400, y: 400,
+    x: 150, y: 350,
     angle: 0,
-    speed: 3,
+    speed: 3.2,
     inCar: null,
     color: '#ff9900',
     radius: 10
 };
 
+// Fahrzeuge auf den Straßen verteilt
 const cars = [
-    { id: 1, x: 480, y: 400, angle: 0, speed: 0, maxSpeed: 8, color: '#e60000', w: 44, h: 24, isCop: false },
-    { id: 2, x: 650, y: 550, angle: Math.PI / 2, speed: 0, maxSpeed: 9, color: '#0066ff', w: 44, h: 24, isCop: false },
-    { id: 3, x: 900, y: 400, angle: Math.PI, speed: 0, maxSpeed: 7.5, color: '#ffcc00', w: 44, h: 24, isCop: false },
-    { id: 4, x: 1200, y: 800, angle: 0, speed: 0, maxSpeed: 8.5, color: '#111111', w: 46, h: 24, isCop: true }
-];
-
-const buildings = [
-    { x: 150, y: 150, w: 200, h: 200, color: '#555' },
-    { x: 550, y: 150, w: 250, h: 180, color: '#664433' },
-    { x: 950, y: 150, w: 300, h: 200, color: '#445566' },
-    { x: 150, y: 500, w: 200, h: 300, color: '#4d4d4d' },
-    { x: 550, y: 650, w: 350, h: 220, color: '#593e31' },
-    { x: 1050, y: 550, w: 250, h: 350, color: '#3b4b59' }
+    { id: 1, x: 165, y: 450, angle: Math.PI / 2, speed: 0, maxSpeed: 8.5, color: '#e60000', w: 44, h: 24, isCop: false },
+    { id: 2, x: 750, y: 135, angle: 0, speed: 0, maxSpeed: 9.5, color: '#0066ff', w: 44, h: 24, isCop: false },
+    { id: 3, x: 1185, y: 800, angle: -Math.PI / 2, speed: 0, maxSpeed: 7.5, color: '#ffcc00', w: 44, h: 24, isCop: false },
+    { id: 4, x: 585, y: 1400, angle: Math.PI / 2, speed: 0, maxSpeed: 8.8, color: '#111111', w: 46, h: 24, isCop: true },
+    { id: 5, x: 1400, y: 1785, angle: Math.PI, speed: 0, maxSpeed: 8.0, color: '#00cc44', w: 44, h: 24, isCop: false },
+    { id: 6, x: 1785, y: 500, angle: Math.PI / 2, speed: 0, maxSpeed: 8.8, color: '#111111', w: 46, h: 24, isCop: true }
 ];
 
 const bullets = [];
 const pedestrians = [];
 const remotePlayers = {};
 
-for (let i = 0; i < 35; i++) {
+// Passanten auf Bürgersteigen und im Park spawnen
+for (let i = 0; i < 45; i++) {
+    let px, py;
+    do {
+        px = Math.random() * 1900 + 80;
+        py = Math.random() * 2200 + 80;
+    } while (checkBuildingCollision(px, py, 15));
+
     pedestrians.push({
-        x: Math.random() * 1600 + 100,
-        y: Math.random() * 1200 + 100,
+        x: px,
+        y: py,
         angle: Math.random() * Math.PI * 2,
-        speed: 1.2,
-        color: `hsl(${Math.random() * 360}, 70%, 60%)`,
+        speed: 1.1,
+        color: `hsl(${Math.random() * 360}, 75%, 60%)`,
         alive: true
     });
 }
@@ -151,15 +202,16 @@ function setupConnection() {
         if (data.type === 'state') {
             remotePlayers[data.id] = data;
         } else if (data.type === 'shoot') {
-            bullets.push({ x: data.x, y: data.y, angle: data.angle, speed: 14, life: 50 });
+            bullets.push({ x: data.x, y: data.y, angle: data.angle, speed: 14, life: 55 });
         }
     });
 }
 
-// --- EINGABEN & HILFSFUNKTIONEN ---
+// --- STEUERUNG & INTERAKTION ---
 window.addEventListener('keydown', (e) => {
     keys[e.code] = true;
 
+    // Auto ein- oder aussteigen
     if (e.code === 'Enter') {
         if (player.inCar) {
             player.x = player.inCar.x - Math.sin(player.inCar.angle) * 35;
@@ -177,13 +229,14 @@ window.addEventListener('keydown', (e) => {
         }
     }
 
+    // Schießen
     if (e.code === 'Space' && !player.inCar) {
         const bullet = {
             x: player.x + Math.cos(player.angle) * 15,
             y: player.y + Math.sin(player.angle) * 15,
             angle: player.angle,
             speed: 14,
-            life: 50
+            life: 55
         };
         bullets.push(bullet);
         if (conn && conn.open) {
@@ -206,6 +259,10 @@ function addMoney(amount) {
 }
 
 function checkBuildingCollision(x, y, radius) {
+    // Kartenrand & Wasser-Grenze (ab x = 2040 beginnt das Meer)
+    if (x - radius < 20 || x + radius > 2040 || y - radius < 20 || y + radius > WORLD_SIZE - 20) {
+        return true;
+    }
     for (let b of buildings) {
         if (x + radius > b.x && x - radius < b.x + b.w &&
             y + radius > b.y && y - radius < b.y + b.h) {
@@ -222,7 +279,7 @@ function update() {
         if (keys['KeyS'] || keys['ArrowDown']) car.speed -= 0.2;
         
         car.speed *= 0.96;
-        car.speed = Math.max(-3, Math.min(car.maxSpeed, car.speed));
+        car.speed = Math.max(-3.5, Math.min(car.maxSpeed, car.speed));
 
         if (Math.abs(car.speed) > 0.3) {
             const turnDir = car.speed > 0 ? 1 : -1;
@@ -261,6 +318,7 @@ function update() {
         }
     }
 
+    // Kugeln & Treffer
     for (let i = bullets.length - 1; i >= 0; i--) {
         const b = bullets[i];
         b.x += Math.cos(b.angle) * b.speed;
@@ -283,13 +341,17 @@ function update() {
         }
     }
 
+    // Passanten KI & Überfahren
     for (let ped of pedestrians) {
         if (!ped.alive) continue;
-        ped.x += Math.cos(ped.angle) * ped.speed;
-        ped.y += Math.sin(ped.angle) * ped.speed;
+        const nextX = ped.x + Math.cos(ped.angle) * ped.speed;
+        const nextY = ped.y + Math.sin(ped.angle) * ped.speed;
 
-        if (Math.random() < 0.02 || checkBuildingCollision(ped.x, ped.y, 8)) {
+        if (Math.random() < 0.015 || checkBuildingCollision(nextX, nextY, 8)) {
             ped.angle += Math.PI / 2;
+        } else {
+            ped.x = nextX;
+            ped.y = nextY;
         }
 
         if (player.inCar && Math.abs(player.inCar.speed) > 2) {
@@ -301,6 +363,7 @@ function update() {
         }
     }
 
+    // Multiplayer-Status senden
     if (conn && conn.open) {
         conn.send({
             type: 'state',
@@ -312,7 +375,74 @@ function update() {
         });
     }
 }
-// --- ZEICHNEN (RENDER) ---
+// --- ZEICHNEN (RENDERING) ---
+function drawMap() {
+    // Zonen (Asphalt, Park, Hafen, Wasser)
+    for (let z of zones) {
+        ctx.fillStyle = z.color;
+        ctx.fillRect(z.x, z.y, z.w, z.h);
+    }
+
+    // Straßen-Mittelstreifen (gestrichelt)
+    ctx.strokeStyle = '#d4ac0d';
+    ctx.lineWidth = 3;
+    ctx.setLineDash([20, 20]);
+    for (let rx of roadsX) {
+        ctx.beginPath(); ctx.moveTo(rx + 50, 50); ctx.lineTo(rx + 50, 2300); ctx.stroke();
+    }
+    for (let ry of roadsY) {
+        ctx.beginPath(); ctx.moveTo(50, ry + 50); ctx.lineTo(1950, ry + 50); ctx.stroke();
+    }
+    ctx.setLineDash([]);
+
+    // Bürgersteige um die Häuserblocks
+    for (let b of buildings) {
+        ctx.fillStyle = '#7f8c8d';
+        ctx.fillRect(b.x - 18, b.y - 18, b.w + 36, b.h + 36);
+        ctx.strokeStyle = '#555';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(b.x - 18, b.y - 18, b.w + 36, b.h + 36);
+    }
+}
+
+function drawMinimap() {
+    const scale = miniCanvas.width / WORLD_SIZE;
+    miniCtx.clearRect(0, 0, miniCanvas.width, miniCanvas.height);
+
+    // Zonen auf Minimap
+    for (let z of zones) {
+        miniCtx.fillStyle = z.color;
+        miniCtx.fillRect(z.x * scale, z.y * scale, z.w * scale, z.h * scale);
+    }
+
+    // Gebäude auf Minimap
+    miniCtx.fillStyle = '#999';
+    for (let b of buildings) {
+        miniCtx.fillRect(b.x * scale, b.y * scale, b.w * scale, b.h * scale);
+    }
+
+    // Autos auf Minimap
+    miniCtx.fillStyle = '#fff';
+    for (let car of cars) {
+        miniCtx.fillRect(car.x * scale - 1.5, car.y * scale - 1.5, 3, 3);
+    }
+
+    // Andere Spieler auf Minimap
+    miniCtx.fillStyle = '#00ffcc';
+    for (let id in remotePlayers) {
+        const rp = remotePlayers[id];
+        miniCtx.beginPath();
+        miniCtx.arc(rp.x * scale, rp.y * scale, 3.5, 0, Math.PI * 2);
+        miniCtx.fill();
+    }
+
+    // Eigener Spieler auf Minimap
+    miniCtx.fillStyle = '#ff9900';
+    miniCtx.beginPath();
+    miniCtx.arc(player.x * scale, player.y * scale, 4, 0, Math.PI * 2);
+    miniCtx.fill();
+}
+
 function draw() {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
@@ -322,15 +452,8 @@ function draw() {
     ctx.scale(speedZoom, speedZoom);
     ctx.translate(-player.x, -player.y);
 
-    // Straßen-Raster
-    ctx.strokeStyle = '#3a3a3a';
-    ctx.lineWidth = 2;
-    for (let x = 0; x < WORLD_SIZE; x += 100) {
-        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, WORLD_SIZE); ctx.stroke();
-    }
-    for (let y = 0; y < WORLD_SIZE; y += 100) {
-        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(WORLD_SIZE, y); ctx.stroke();
-    }
+    // Stadt-Map & Straßen zeichnen
+    drawMap();
 
     // Passanten
     for (let ped of pedestrians) {
@@ -388,15 +511,19 @@ function draw() {
         ctx.restore();
     }
 
-    // Gebäude mit Schatten
+    // Gebäude mit 3D-Schatten & Dachstruktur
     for (let b of buildings) {
-        ctx.fillStyle = '#1a1a1a';
-        ctx.fillRect(b.x + 10, b.y + 10, b.w, b.h);
+        ctx.fillStyle = 'rgba(0,0,0,0.45)';
+        ctx.fillRect(b.x + 12, b.y + 12, b.w, b.h);
         ctx.fillStyle = b.color;
         ctx.fillRect(b.x, b.y, b.w, b.h);
         ctx.strokeStyle = '#222';
         ctx.lineWidth = 4;
         ctx.strokeRect(b.x, b.y, b.w, b.h);
+        // Dachkante
+        ctx.strokeStyle = 'rgba(255,255,255,0.15)';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(b.x + 10, b.y + 10, b.w - 20, b.h - 20);
     }
 
     // Kugeln
@@ -408,6 +535,10 @@ function draw() {
     }
 
     ctx.restore();
+
+    // Minimap aktualisieren
+    drawMinimap();
+
     requestAnimationFrame(() => {
         update();
         draw();
